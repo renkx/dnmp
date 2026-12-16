@@ -1,5 +1,5 @@
 # webapp 生成的 基础镜像
-FROM pikaqiu-01-docker.pkg.coding.net/kdd-ec2/kdd/php:php-debian-8-2.x-1
+FROM pikaqiu-01-docker.pkg.coding.net/kdd-ec2/kdd/php:php-debian-8-2.x-3
 
     # 设置composer 的 cache home
 ENV COMPOSER_HOME=/tmp/composer \
