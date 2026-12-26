@@ -1,31 +1,34 @@
-# docker network create --subnet 1.1.0.0/24 docker
 networks:
   docker:
-    external: true
+    # 强制指定网络名称，不加任何前缀
+    name: docker
+    driver: bridge
+    ipam:
+      config:
+        # 固定下来，方便nginx反代时设定 set_real_ip_from 参数
+        - subnet: 172.20.0.0/24
 
 volumes:
+  # 如果设置为true，则指定此卷已在Compose之外创建。docker-compose up不会尝试创建它，如果不存在则会引发错误。
   mongodb:
-    # 如果设置为true，则指定此卷已在Compose之外创建。docker-compose up不会尝试创建它，如果不存在则会引发错误。
+    external: true
+  redis:
     external: true
 
 services:
   nginx:
-    image: arm64v8/nginx:${NGINX_VERSION}
+    image: nginx:1.30.9-alpine-slim
     container_name: nginx
     hostname: nginx
     ports:
-      - "${NGINX_HTTP_HOST_PORT}:80"
-      - "${NGINX_HTTPS_HOST_PORT}:443"
+      - "80:80"
+      - "443:443"
     volumes:
-      - ${SOURCE_DIR}:/www/
-      - ${NGINX_SSL_CERTIFICATE_DIR}:/ssl
-      - ${NGINX_CONFD_DIR}:/etc/nginx/conf.d/
-      - ${NGINX_CONF_FILE}:/etc/nginx/nginx.conf
-      - ${NGINX_FASTCGI_PHP_CONF}:/etc/nginx/fastcgi-php.conf
-      - ${NGINX_FASTCGI_PARAMS}:/etc/nginx/fastcgi_params
-      - ${NGINX_LOG_DIR}:/var/log/nginx/
+      - ~/code/app:/www/
+      - ~/code/renkx/docker/dnmpconfig/nginx/conf.d:/etc/nginx/conf.d/
+      - ./renkxservices/nginx/nginx.conf:/etc/nginx/nginx.conf
     environment:
-      TZ: "$TZ"
+      TZ: "Asia/Shanghai"
     restart: always
     init: true
     logging:
@@ -34,36 +37,9 @@ services:
         max-file: "3"
     networks:
       docker:
-        ipv4_address: ${NGINX_IPV4}
-
-  php:
-    image: registry.cn-beijing.aliyuncs.com/renkx/php:${PHP_DNMP_IMAGE}
-    container_name: php
-    hostname: php
-    working_dir: /www
-    volumes:
-      - ${SOURCE_DIR}:/www/
-      - ${SYS_DIR}:/renkxsys/
-      - ${PHP_PHP_CONF_FILE}:/usr/local/etc/php/php.ini
-      - ${PHP_FPM_CONF_FILE}:/usr/local/etc/php-fpm.d/www.conf
-      - ${PHP_LOG_DIR}:/var/log/php
-      - ${COMPOSER_CACHE_DIR}:/tmp/composer/cache
-      - ${COMPOSER_AUTH_JSON}:/tmp/composer/auth.json
-      - ${COMPOSER_CONFIG_JSON}:/tmp/composer/config.json
-      - ${ROOT_GITCONFIG_FILE}:/root/.gitconfig
-      - ${ROOT_SSH_DIR}:/root/.ssh
-    extra_hosts:
-      - "${DOMAIN_JDJSJAPI}:${NGINX_IPV4}"
-    restart: always
-    init: true
-    logging:
-      options:
-        max-size: "1m"
-        max-file: "3"
-    cap_add:
-      - SYS_PTRACE
-    networks:
-      - docker
+        aliases:
+          # 这样其他容器访这个域名会自动找到 Nginx
+          - "ydapi.f.jobuse.cn"
 
   yd_api:
     build:
@@ -80,24 +56,27 @@ services:
     # docker stop 往容器主进程发送的信号
     stop_signal: SIGTERM
     environment:
-      - HTTP_WORKERS=${YD_API_HTTP_WORKERS}
-      - TASK_WORKERS=${YD_API_TASK_WORKERS}
-      - MAX_REQUESTS=${YD_API_MAX_REQUESTS}
+      - HTTP_WORKERS=4
+      - TASK_WORKERS=4
+      - MAX_REQUESTS=100
       - HTTP_PORT=9000
     volumes:
-      - ${YD_API_WWWROOT_DIR}:/www/wwwroot/
-      - ${SYS_DIR}:/renkxsys/
-      - ${YD_API_PHP_CONF_FILE}:/usr/local/etc/php/php.ini
-      - ${YD_API_FPM_CONF_FILE}:/usr/local/etc/php-fpm.d/www.conf
-      - ${YD_API_LOG_DIR}:/var/log/php
-      #- ${COMPOSER_CACHE_DIR}:/tmp/composer/cache
-      - ${COMPOSER_AUTH_JSON}:/tmp/composer/auth.json
-      - ${COMPOSER_CONFIG_JSON}:/tmp/composer/config.json
-      - ${ROOT_GITCONFIG_FILE}:/home/www-data/.gitconfig
-      - ${ROOT_SSH_DIR}:/home/www-data/.ssh
-      - ${YD_API_START_SH}:/home/www-data/start.sh
-    extra_hosts:
-      - "${DOMAIN_YD_API}:${NGINX_IPV4}"
+      - ~/code/app/yd/yd_api:/www/wwwroot/
+      - ~/code/renkx/sys:/renkxsys/
+      - ./renkxservices/yd_api/php.ini:/usr/local/etc/php/php.ini
+      - ./renkxservices/yd_api/php-fpm.conf:/usr/local/etc/php-fpm.d/www.conf
+      - ../renkxlogs/yd_api:/var/log/php
+      # composer 缓存目录
+      #- ~/code/data/composer/cache:/tmp/composer/cache
+      # composer auth.json文件：拉取时所输入的账号密码
+      - ~/code/renkx/docker/dnmpconfig/composer/auth.json:/tmp/composer/auth.json
+      # composer config.json文件：compose全局配置
+      - ~/code/renkx/docker/dnmpconfig/composer/config.json:/tmp/composer/config.json
+      # root用户的.gitconfig文件
+      - ~/code/renkx/docker/dnmpconfig/git/gitconfig:/home/www-data/.gitconfig
+      # root用户.ssh目录配置
+      - ~/code/renkx/docker/dnmpconfig/ssh:/home/www-data/.ssh
+      - ./renkxservices/yd_api/start.sh:/home/www-data/start.sh
     restart: always
     cap_add:
       - SYS_PTRACE
@@ -120,8 +99,8 @@ services:
     # docker stop 往容器主进程发送的信号
     stop_signal: SIGTERM
     volumes:
-      - ${YD_API_WWWROOT_DIR}:/www/wwwroot/
-      - ${SYS_DIR}:/renkxsys/
+      - ~/code/app/yd/yd_api:/www/wwwroot/
+      - ~/code/renkx/sys:/renkxsys/
       - ${YD_API_PHP_CONF_FILE}:/usr/local/etc/php/php.ini
       - ${YD_API_FPM_CONF_FILE}:/usr/local/etc/php-fpm.d/www.conf
       - ${YD_CRONTAB_PHP_LOG_DIR}:/var/log/php
@@ -132,8 +111,6 @@ services:
       - ${ROOT_GITCONFIG_FILE}:/home/www-data/.gitconfig
       - ${ROOT_SSH_DIR}:/home/www-data/.ssh
       - ${YD_CRONTAB_START_SH}:/home/www-data/start.sh
-    extra_hosts:
-      - "${DOMAIN_YD_API}:${NGINX_IPV4}"
     restart: always
     cap_add:
       - SYS_PTRACE
@@ -170,8 +147,6 @@ services:
       - ${ROOT_GITCONFIG_FILE}:/home/www-data/.gitconfig
       - ${ROOT_SSH_DIR}:/home/www-data/.ssh
       - ${YD_HORIZON_START_SH}:/home/www-data/start.sh
-    extra_hosts:
-      - "${DOMAIN_YD_API}:${NGINX_IPV4}"
     restart: always
     cap_add:
       - SYS_PTRACE
@@ -193,8 +168,6 @@ services:
         max-file: "3"
     volumes:
       - ${YD_WS_CONF_JSON}:/app/laravel-echo-server.json
-    extra_hosts:
-      - "${DOMAIN_YD_API}:${NGINX_IPV4}"
     healthcheck:
       test: /usr/local/bin/health-check
       start_period: 5s
@@ -204,54 +177,8 @@ services:
     networks:
       - docker
 
-  #  php:
-  #    build:
-  #      context: .
-  #      dockerfile: ./renkxservices/php/Dockerfile
-  #      args:
-  #        PHP_VERSION: php:${PHP_VERSION}-fpm-alpine
-  #        CONTAINER_PACKAGE_URL: ${CONTAINER_PACKAGE_URL}
-  #        PHP_EXTENSIONS: ${PHP_EXTENSIONS}
-  #        TZ: "$TZ"
-  #    container_name: php
-  #    hostname: php
-  #    volumes:
-  #      - ${SOURCE_DIR}:/www/
-  #      - ${PHP_PHP_CONF_FILE}:/usr/local/etc/php/php.ini
-  #      - ${PHP_FPM_CONF_FILE}:/usr/local/etc/php-fpm.d/www.conf
-  #      - ${PHP_LOG_DIR}:/var/log/php
-  #      - ${COMPOSER_CACHE_DIR}:/tmp/composer/cache
-  #      - ${COMPOSER_AUTH_JSON}:/tmp/composer/auth.json
-  #      - ${COMPOSER_CONFIG_JSON}:/tmp/composer/config.json
-  #      - ${ROOT_GITCONFIG_FILE}:/root/.gitconfig
-  #      - ${ROOT_SSH_DIR}:/root/.ssh
-  #    restart: unless-stopped
-  #    cap_add:
-  #      - SYS_PTRACE
-  #    networks:
-  #     - docker
-
-  crontab:
-    image: registry.cn-beijing.aliyuncs.com/renkx/php:${PHP_DNMP_IMAGE}
-    container_name: crontab
-    hostname: crontab
-    working_dir: /www
-    volumes:
-      - ${SOURCE_DIR}:/www/
-      - ${SYS_DIR}:/renkxsys/
-      - ${PHP_PHP_CONF_FILE}:/usr/local/etc/php/php.ini
-      - ${PHP_FPM_CONF_FILE}:/usr/local/etc/php-fpm.d/www.conf
-      - ${CRONTAB_PHP_LOG_DIR}:/var/log/php
-      - ${CRONTAB_ROOT_FILE}:/etc/crontabs/root
-    restart: unless-stopped
-    cap_add:
-      - SYS_PTRACE
-    command: ["/usr/sbin/crond", "-f", "-d", "8"]
-    networks:
-      - docker
-
   mysql:
-    image: arm64v8/mysql:${MYSQL_VERSION}
+    image: mysql:${MYSQL_VERSION}
     container_name: mysql
     hostname: mysql
     # 运行实例的用户，如果不设置，mac-box-docker模式下共享和挂载同一个目录 mysql会报错
@@ -276,7 +203,7 @@ services:
       TZ: "$TZ"
 
   redis:
-    image: arm64v8/redis:${REDIS_VERSION}
+    image: redis:${REDIS_VERSION}
     container_name: redis
     hostname: redis
     ports:
@@ -284,7 +211,7 @@ services:
     volumes:
       - ${REDIS_CONF_FILE}:/etc/redis.conf
       # vagrant报错情况：不开持久化，挂载data目录 docker整体崩溃
-      #- ${DATA_DIR}/redis:/data/:rw
+      - redis:/data/
     restart: always
     init: true
     logging:
@@ -318,7 +245,7 @@ services:
       - docker
 
   frpc:
-    image: registry.cn-beijing.aliyuncs.com/renkx/frp:latest
+    image: registry.cn-beijing.aliyuncs.com/renkx/frpc:latest
     container_name: frpc
     hostname: frpc
     restart: always
@@ -330,154 +257,6 @@ services:
     volumes:
       - ${FRPC_CONF_DIR}/frpc.toml:/frpc.toml
       - ${FRPC_CONF_DIR}/conf:/conf
-    command: /frp/frpc -c /frpc.toml
-    networks:
-      - docker
-
-  bbwws:
-    image: oanhnn/laravel-echo-server:${LARAVEL_ECHO_SERVER_VERSION}
-    container_name: bbwws
-    hostname: bbwws
-    restart: unless-stopped
-    tty: true
-    stdin_open: true
-    volumes:
-      - ${BBWWS_CONF_JSON}:/app/laravel-echo-server.json
-    extra_hosts:
-      - "${DOMAIN_BBWAPI}:${NGINX_IPV4}"
-    healthcheck:
-      test: /usr/local/bin/health-check
-      start_period: 5s
-      interval: 3s
-      timeout: 3s
-      retries: 10
-    networks:
-      - docker
-
-  #  bbwtdtws:
-  #    image: oanhnn/laravel-echo-server:${LARAVEL_ECHO_SERVER_VERSION}
-  #    container_name: bbwtdtws
-  #    hostname: bbwtdtws
-  #    restart: unless-stopped
-  #    tty: true
-  #    stdin_open: true
-  #    volumes:
-  #      - ${BBWTDTWS_CONF_JSON}:/app/laravel-echo-server.json
-  #    extra_hosts:
-  #      - "${DOMAIN_BBWAPI}:${NGINX_IPV4}"
-  #    healthcheck:
-  #      test: /usr/local/bin/health-check
-  #      start_period: 5s
-  #      interval: 3s
-  #      timeout: 3s
-  #      retries: 10
-  #    networks:
-  #      - docker
-
-  #  jdjsjws:
-  #    image: oanhnn/laravel-echo-server:${LARAVEL_ECHO_SERVER_VERSION}
-  #    container_name: jdjsjws
-  #    hostname: jdjsjws
-  #    restart: unless-stopped
-  #    tty: true
-  #    stdin_open: true
-  #    volumes:
-  #      - ${JDJSJWS_CONF_JSON}:/app/laravel-echo-server.json
-  #    extra_hosts:
-  #      - "${DOMAIN_JDJSJAPI}:${NGINX_IPV4}"
-  #    healthcheck:
-  #      test: /usr/local/bin/health-check
-  #      start_period: 5s
-  #      interval: 3s
-  #      timeout: 3s
-  #      retries: 10
-  #    networks:
-  #      - docker
-
-  #  akitadows:
-  #    image: oanhnn/laravel-echo-server:${LARAVEL_ECHO_SERVER_VERSION}
-  #    container_name: akitadows
-  #    hostname: akitadows
-  #    restart: unless-stopped
-  #    tty: true
-  #    stdin_open: true
-  #    volumes:
-  #      - ${AKITADOWS_CONF_JSON}:/app/laravel-echo-server.json
-  #    extra_hosts:
-  #      - "${DOMAIN_AKITADOAPI}:${NGINX_IPV4}"
-  #    healthcheck:
-  #      test: /usr/local/bin/health-check
-  #      start_period: 5s
-  #      interval: 3s
-  #      timeout: 3s
-  #      retries: 10
-  #    networks:
-  #      - docker
-
-  #  supervisor:
-  #    image: registry.cn-beijing.aliyuncs.com/renkx/php:${PHP_DNMP_IMAGE}
-  #    container_name: supervisor
-  #    hostname: supervisor
-  #    working_dir: /etc/supervisor/conf.d
-  #    volumes:
-  #      - ${SOURCE_DIR}:/www/
-  #      - ${SYS_DIR}:/renkxsys/
-  #      - ${PHP_PHP_CONF_FILE}:/usr/local/etc/php/php.ini
-  #      - ${PHP_FPM_CONF_FILE}:/usr/local/etc/php-fpm.d/www.conf
-  #      - ${SUPERVISOR_PHP_LOG_DIR}:/var/log/php
-  #      - ${SUPERVISOR_LOG}:/var/log/supervisor/
-  #      - ${SUPERVISOR_CONFIG}:/etc/supervisor/conf.d/
-  #      - ${SUPERVISOR_CONF_FILE}:/etc/supervisor/supervisord.conf
-  #    restart: unless-stopped
-  #    cap_add:
-  #      - SYS_PTRACE
-  #    command: ["supervisord", "--nodaemon", "--configuration", "/etc/supervisor/supervisord.conf"]
-  #    networks:
-  #      - docker
-
-  #  supervisor:
-  #    build:
-  #      context: .
-  #      dockerfile: ./renkxservices/supervisor/Dockerfile
-  #      args:
-  #        PHP_VERSION: php:${PHP_VERSION}-fpm-alpine
-  #        CONTAINER_PACKAGE_URL: ${CONTAINER_PACKAGE_URL}
-  #        PHP_EXTENSIONS: ${PHP_EXTENSIONS}
-  #        TZ: "$TZ"
-  #    container_name: supervisor
-  #    hostname: supervisor
-  #    volumes:
-  #      - ${SOURCE_DIR}:/www/:rw
-  #      - ${PHP_PHP_CONF_FILE}:/usr/local/etc/php/php.ini:ro
-  #      - ${PHP_FPM_CONF_FILE}:/usr/local/etc/php-fpm.d/www.conf:rw
-  #      - ${SUPERVISOR_PHP_LOG_DIR}:/var/log/php
-  #      - ${SUPERVISOR_LOG}:/var/log/supervisor/:rw
-  #      - ${SUPERVISOR_CONFIG}:/etc/supervisor/conf.d/:rw
-  #      - ${SUPERVISOR_CONF_FILE}:/etc/supervisor/supervisord.conf:ro
-  #      - ${SUPERVISOR_CRONTAB_ROOT_FILE}:/etc/crontabs/root
-  #    restart: unless-stopped
-  #    cap_add:
-  #      - SYS_PTRACE
-  #    networks:
-  #      - docker
-
-  node:
-    image: "registry.cn-beijing.aliyuncs.com/renkx/node:0.2"
-    container_name: node
-    hostname: node
-    working_dir: /www
-    restart: unless-stopped
-    tty: true
-    stdin_open: true
-    logging:
-      options:
-        max-size: "1m"
-        max-file: "3"
-    volumes:
-      - ${SOURCE_DIR}:/www/
-      - ${ROOT_GITCONFIG_FILE}:/root/.gitconfig
-      - ${ROOT_SSH_DIR}:/root/.ssh
-      - ${ROOT_OH_MY_ZSH}:/root/.oh-my-zsh
-      - ${ROOT_ZSHRC_FILE}:/root/.zshrc
+    command: -c /frpc.toml
     networks:
       - docker
