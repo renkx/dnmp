@@ -245,7 +245,7 @@ services:
       - docker
 
   frpc:
-    image: registry.cn-beijing.aliyuncs.com/renkx/frpc:latest
+    image: registry.cn-beijing.aliyuncs.com/renkx/frpc:v0.72.1
     container_name: frpc
     hostname: frpc
     restart: always
